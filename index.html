@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV集計ツール</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        /* Style for drag-and-drop area */
+        #csv-input-container {
+            border: 2px dashed #d1d5db; /* gray-300 */
+            border-radius: 0.5rem; /* rounded-lg */
+            padding: 1.5rem;
+            text-align: center;
+            transition: border-color 0.2s ease-in-out, background-color 0.2s ease-in-out;
+        }
+        #csv-input-container.drag-over {
+            border-color: #3b82f6; /* blue-500 */
+            background-color: #e0f2fe; /* blue-50 */
+        }
+        #csv-input {
+            width: 100%;
+            border: none;
+            outline: none;
+            padding: 0;
+            background: transparent;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-4 sm:p-8 flex items-center justify-center min-h-screen">
+    <div class="container bg-white shadow-xl rounded-lg p-6 sm:p-10">
+        <h1 class="text-3xl sm:text-4xl font-bold text-center text-gray-800 mb-6">CSV集計ツール</h1>
+        <p class="text-center text-gray-600 mb-8">
+            CSVデータを下のエリアに<span class="font-bold text-blue-600">ドラッグ＆ドロップ</span>するか、直接貼り付けてください。
+        </p>
+
+        <!-- CSV Input Area with Drag & Drop -->
+        <div id="csv-input-container" class="mb-6">
+            <label for="csv-input" class="block text-gray-700 font-semibold mb-2">CSVデータをここに貼り付けまたはドロップ:</label>
+            <textarea id="csv-input" rows="15" class="w-full p-4 focus:outline-none focus:ring-0 resize-none" placeholder="例:&#10;出品No.,出品管理番号,種類,メーカー,型名,...&#10;10,49,ノートパソコン,LENOVO,THINK PAD L580,..."></textarea>
+            <p class="text-sm text-gray-500 mt-2">（ファイルの内容はブラウザ内で処理され、外部に送信されません）</p>
+        </div>
+
+        <!-- Action Button -->
+        <div class="flex justify-center mb-10">
+            <button id="process-button" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-transform transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-blue-300">
+                集計を実行
+            </button>
+        </div>
+
+        <!-- Results Area -->
+        <div id="results-area" class="hidden">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">集計結果</h2>
+            <div class="overflow-x-auto rounded-lg shadow-md">
+                <table id="results-table" class="min-w-full bg-white border-collapse">
+                    <thead class="bg-gray-200 sticky top-0">
+                        <tr class="text-gray-700 text-left">
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">種類</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">メーカー</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">型名</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">CPU</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">台数</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">合計金額</th>
+                            <th class="py-3 px-4 uppercase font-semibold text-sm">平均金額</th>
+                        </tr>
+                    </thead>
+                    <tbody class="text-gray-600 text-sm">
+                        <!-- Results will be inserted here -->
+                    </tbody>
+                </table>
+            </div>
+            <!-- Download Button -->
+            <div class="flex justify-center mt-6">
+                <button id="download-csv-button" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-transform transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-green-300">
+                    CSVとしてダウンロード
+                </button>
+            </div>
+            <!-- Message for no results -->
+            <p id="no-results-message" class="hidden text-center text-gray-500 mt-4">表示する結果がありません。</p>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const processButton = document.getElementById('process-button');
+            const downloadCsvButton = document.getElementById('download-csv-button');
+            const csvInput = document.getElementById('csv-input');
+            const csvInputContainer = document.getElementById('csv-input-container');
+            const resultsArea = document.getElementById('results-area');
+            const resultsTableBody = document.querySelector('#results-table tbody');
+            const noResultsMessage = document.getElementById('no-results-message');
+
+            // This variable will store the final sorted and aggregated data
+            let finalData = [];
+
+            // Prevent default drag and drop behavior
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                csvInputContainer.addEventListener(eventName, preventDefaults, false);
+            });
+
+            // Highlight drag area when a file is dragged over it
+            ['dragenter', 'dragover'].forEach(eventName => {
+                csvInputContainer.addEventListener(eventName, () => {
+                    csvInputContainer.classList.add('drag-over');
+                }, false);
+            });
+            ['dragleave', 'drop'].forEach(eventName => {
+                csvInputContainer.addEventListener(eventName, () => {
+                    csvInputContainer.classList.remove('drag-over');
+                }, false);
+            });
+
+            // Handle dropped files
+            csvInputContainer.addEventListener('drop', handleDrop, false);
+
+            function preventDefaults(e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+            function handleDrop(e) {
+                const dt = e.dataTransfer;
+                const files = dt.files;
+
+                if (files.length > 0) {
+                    const file = files[0];
+                    if (file.type === 'text/csv' || file.name.endsWith('.csv')) {
+                        const reader = new FileReader();
+                        reader.onload = function(event) {
+                            csvInput.value = event.target.result;
+                        };
+                        reader.readAsText(file);
+                    } else {
+                        // Use a custom message box instead of alert()
+                        showMessage('無効なファイル形式です。CSVファイルをドロップしてください。');
+                    }
+                }
+            }
+
+            // Function for a custom message box
+            function showMessage(text) {
+                const messageBox = document.createElement('div');
+                messageBox.className = 'fixed inset-0 flex items-center justify-center z-50';
+                messageBox.innerHTML = `
+                    <div class="bg-white p-6 rounded-lg shadow-xl max-w-sm w-full text-center">
+                        <p class="text-lg font-semibold mb-4">${text}</p>
+                        <button onclick="this.parentElement.parentElement.remove()" class="bg-blue-600 text-white py-2 px-4 rounded-full hover:bg-blue-700">OK</button>
+                    </div>
+                `;
+                document.body.appendChild(messageBox);
+            }
+
+            processButton.addEventListener('click', () => {
+                const csvString = csvInput.value;
+                if (!csvString.trim()) {
+                    showMessage('CSVデータを貼り付けるか、ファイルをドロップしてください。');
+                    return;
+                }
+                
+                // Parse the CSV data
+                const parsedData = parseCSV(csvString);
+
+                // Filter out rows where '数量' is 0 or less
+                const filteredData = parsedData.filter(row => {
+                    const quantity = parseInt(row['数量'], 10);
+                    // Also consider the case where '落札額(小計)' is 0,
+                    // which in the original logic meant quantity was also 0
+                    const totalAmount = parseInt(row['落札額(小計)'], 10);
+                    return !isNaN(quantity) && quantity > 0 && totalAmount > 0;
+                });
+                
+                if (filteredData.length === 0) {
+                    resultsArea.classList.add('hidden');
+                    showMessage('数量が0より大きい有効なデータが見つかりませんでした。');
+                    return;
+                }
+
+                // Aggregate the data
+                const aggregated = aggregateData(filteredData);
+                
+                // Sort the data and store it in the global variable
+                finalData = sortData(aggregated, ['種類', 'CPU', 'メーカー', '型名']);
+
+                // Display the results
+                displayResults(finalData);
+            });
+
+            downloadCsvButton.addEventListener('click', () => {
+                if (finalData.length === 0) {
+                    showMessage('ダウンロードするデータがありません。まず集計を実行してください。');
+                    return;
+                }
+                
+                // Use the sorted data for download
+                const csvContent = convertToCsv(finalData);
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", "集計結果.csv");
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            });
+
+            /**
+             * Parses a CSV string into an array of objects,
+             * with a more robust logic to handle commas within quoted fields.
+             * @param {string} csv - The CSV data as a string.
+             * @returns {Array<Object>} An array of objects representing the CSV rows.
+             */
+            function parseCSV(csv) {
+                const lines = csv.trim().replace(/\r\n/g, '\n').split('\n').filter(line => line.trim() !== '');
+                if (lines.length < 2) return [];
+
+                const headers = [];
+                // Split headers carefully to avoid issues with commas
+                const headerLine = lines[0];
+                let currentHeader = '';
+                let inQuotes = false;
+                for (let j = 0; j < headerLine.length; j++) {
+                    const char = headerLine[j];
+                    if (char === '"') {
+                        inQuotes = !inQuotes;
+                    } else if (char === ',' && !inQuotes) {
+                        headers.push(currentHeader.trim());
+                        currentHeader = '';
+                    } else {
+                        currentHeader += char;
+                    }
+                }
+                headers.push(currentHeader.trim());
+                
+                const data = [];
+
+                for (let i = 1; i < lines.length; i++) {
+                    const row = lines[i];
+                    const rowData = {};
+                    let currentField = '';
+                    inQuotes = false;
+                    let fieldIndex = 0;
+
+                    for (let j = 0; j < row.length; j++) {
+                        const char = row[j];
+                        if (char === '"') {
+                            inQuotes = !inQuotes;
+                            // Handle escaped quotes ("")
+                            if (!inQuotes && row[j + 1] === '"') {
+                                currentField += '"';
+                                j++;
+                            }
+                        } else if (char === ',' && !inQuotes) {
+                            if (headers[fieldIndex]) {
+                                rowData[headers[fieldIndex]] = currentField.trim();
+                            }
+                            currentField = '';
+                            fieldIndex++;
+                        } else {
+                            currentField += char;
+                        }
+                    }
+                    if (headers[fieldIndex]) {
+                        rowData[headers[fieldIndex]] = currentField.trim();
+                    }
+
+                    // Only push valid rows that have the same number of fields as headers
+                    if (Object.keys(rowData).length === headers.length) {
+                        data.push(rowData);
+                    }
+                }
+                return data;
+            }
+
+
+            /**
+             * Aggregates the parsed data by grouping common items.
+             *
+             * @param {Array<Object>} data - The parsed CSV data.
+             * @returns {Array<Object>} The aggregated data.
+             */
+            function aggregateData(data) {
+                const groupedMap = new Map();
+
+                data.forEach(row => {
+                    let quantity = parseInt(row['数量']) || 0;
+                    let totalAmount = parseInt(row['落札額(小計)']) || 0;
+                    let unitPrice = parseInt(row['落札額(単価)']) || 0;
+
+                    let modelName = row['型名'] ? row['型名'].replace(/\(.*\)/, '').trim() : '';
+
+                    const key = `${row['種類']}-${row['メーカー']}-${modelName}-${row['CPU']}`;
+
+                    if (groupedMap.has(key)) {
+                        const existing = groupedMap.get(key);
+                        existing.台数 += quantity;
+                        existing.合計金額 += totalAmount;
+                        existing.合計単価 += unitPrice * quantity;
+                        existing.項目数 += quantity;
+                    } else {
+                        groupedMap.set(key, {
+                            種類: row['種類'],
+                            メーカー: row['メーカー'],
+                            型名: modelName,
+                            CPU: row['CPU'],
+                            台数: quantity,
+                            合計金額: totalAmount,
+                            合計単価: unitPrice * quantity,
+                            項目数: quantity
+                        });
+                    }
+                });
+
+                const aggregatedArray = Array.from(groupedMap.values()).map(item => {
+                    item.平均金額 = item.項目数 > 0 ? (item.合計単価 / item.項目数) : 0;
+                    delete item.合計単価;
+                    delete item.項目数;
+                    return item;
+                });
+                return aggregatedArray;
+            }
+            
+            /**
+             * Extracts the CPU family rank (e.g., i3=3, i5=5, etc.) from a CPU string.
+             * @param {string} cpuString - The CPU string.
+             * @returns {number} The numeric rank.
+             */
+            function getCpuFamilyRank(cpuString) {
+                const lowerCaseCpu = cpuString.toLowerCase();
+                if (lowerCaseCpu.includes('i3')) return 3;
+                if (lowerCaseCpu.includes('i5')) return 5;
+                if (lowerCaseCpu.includes('i7')) return 7;
+                if (lowerCaseCpu.includes('i9')) return 9;
+                return 0; // For any other CPU type
+            }
+
+            /**
+             * Extracts the numerical part from a CPU string for sorting.
+             * @param {string} cpuString - The CPU string (e.g., 'Corei5-8265U').
+             * @returns {number} The extracted number, or 0 if not found.
+             */
+            function getCpuNumber(cpuString) {
+                const match = cpuString.match(/\d+/);
+                return match ? parseInt(match[0], 10) : 0;
+            }
+
+            /**
+             * Sorts the aggregated data, placing rows with incomplete identification at the end.
+             * @param {Array<Object>} data - The aggregated data to sort.
+             * @param {Array<string>} keys - An array of keys specifying the sort priority.
+             * @returns {Array<Object>} The sorted data with incomplete rows at the bottom.
+            
