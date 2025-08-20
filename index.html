@@ -326,29 +326,25 @@
                 });
                 return aggregatedArray;
             }
-            
-            /**
-             * Extracts the CPU family rank (e.g., i3=3, i5=5, etc.) from a CPU string.
-             * @param {string} cpuString - The CPU string.
-             * @returns {number} The numeric rank.
-             */
-            function getCpuFamilyRank(cpuString) {
-                const lowerCaseCpu = cpuString.toLowerCase();
-                if (lowerCaseCpu.includes('i3')) return 3;
-                if (lowerCaseCpu.includes('i5')) return 5;
-                if (lowerCaseCpu.includes('i7')) return 7;
-                if (lowerCaseCpu.includes('i9')) return 9;
-                return 0; // For any other CPU type
-            }
 
             /**
-             * Extracts the numerical part from a CPU string for sorting.
+             * Extracts the model number from a CPU string for sorting.
              * @param {string} cpuString - The CPU string (e.g., 'Corei5-8265U').
              * @returns {number} The extracted number, or 0 if not found.
              */
             function getCpuNumber(cpuString) {
-                const match = cpuString.match(/\d+/);
-                return match ? parseInt(match[0], 10) : 0;
+                const match = cpuString.match(/i\d+/);
+                return match ? parseInt(match[0].slice(1), 10) : 0;
+            }
+            
+            /**
+             * Extracts the numerical part after the model number from a CPU string for sorting.
+             * @param {string} cpuString - The CPU string (e.g., 'Corei5-8265U').
+             * @returns {number} The extracted number, or 0 if not found.
+             */
+            function getCpuSubNumber(cpuString) {
+                const match = cpuString.match(/i\d+-(\d+)/);
+                return match ? parseInt(match[1], 10) : 0;
             }
 
             /**
@@ -356,4 +352,112 @@
              * @param {Array<Object>} data - The aggregated data to sort.
              * @param {Array<string>} keys - An array of keys specifying the sort priority.
              * @returns {Array<Object>} The sorted data with incomplete rows at the bottom.
-            
+             */
+            function sortData(data, keys) {
+                const completeRows = [];
+                const incompleteRows = [];
+
+                // Separate rows with complete data from incomplete ones
+                data.forEach(item => {
+                    const isComplete = keys.every(key => item[key] && item[key].trim() !== '');
+                    if (isComplete) {
+                        completeRows.push(item);
+                    } else {
+                        incompleteRows.push(item);
+                    }
+                });
+
+                // Sort the complete rows
+                completeRows.sort((a, b) => {
+                    for (let key of keys) {
+                        if (key === 'CPU') {
+                            const cpuNumA = getCpuNumber(a['CPU']);
+                            const cpuNumB = getCpuNumber(b['CPU']);
+                            const cpuSubNumA = getCpuSubNumber(a['CPU']);
+                            const cpuSubNumB = getCpuSubNumber(b['CPU']);
+                            
+                            if (cpuNumA !== cpuNumB) {
+                                return cpuNumA - cpuNumB;
+                            }
+                            if (cpuSubNumA !== cpuSubNumB) {
+                                return cpuSubNumA - cpuSubNumB;
+                            }
+                        } else {
+                            const valA = a[key] || '';
+                            const valB = b[key] || '';
+                            const comparison = valA.localeCompare(valB, 'ja');
+                            if (comparison !== 0) {
+                                return comparison;
+                            }
+                        }
+                    }
+                    return 0;
+                });
+
+                // Combine the sorted complete rows and the incomplete rows
+                return completeRows.concat(incompleteRows);
+            }
+
+            /**
+             * Renders the aggregated data into the results table.
+             * @param {Array<Object>} data - The aggregated data to display.
+             */
+            function displayResults(data) {
+                resultsTableBody.innerHTML = '';
+                if (data.length === 0) {
+                    resultsArea.classList.add('hidden');
+                    noResultsMessage.classList.remove('hidden');
+                    return;
+                }
+
+                noResultsMessage.classList.add('hidden');
+                resultsArea.classList.remove('hidden');
+
+                data.forEach(item => {
+                    const row = document.createElement('tr');
+                    row.classList.add('border-b', 'border-gray-200', 'hover:bg-gray-100');
+                    row.innerHTML = `
+                        <td class="py-3 px-4">${item.種類 || ''}</td>
+                        <td class="py-3 px-4">${item.メーカー || ''}</td>
+                        <td class="py-3 px-4">${item.型名 || ''}</td>
+                        <td class="py-3 px-4">${item.CPU || ''}</td>
+                        <td class="py-3 px-4 text-center">${item.台数}</td>
+                        <td class="py-3 px-4 text-right">¥${item.合計金額.toLocaleString()}</td>
+                        <td class="py-3 px-4 text-right">¥${Math.round(item.平均金額).toLocaleString()}</td>
+                    `;
+                    resultsTableBody.appendChild(row);
+                });
+            }
+
+            /**
+             * Converts an array of objects to a CSV string.
+             * @param {Array<Object>} data - The array of objects to convert.
+             * @returns {string} The CSV formatted string.
+             */
+            function convertToCsv(data) {
+                if (data.length === 0) return '';
+                
+                const headers = Object.keys(data[0]);
+                const csvRows = [];
+                
+                // Add header row
+                csvRows.push(headers.join(','));
+                
+                // Add data rows
+                data.forEach(item => {
+                    const values = headers.map(header => {
+                        const value = item[header] !== undefined && item[header] !== null ? item[header] : '';
+                        // Escape quotes and wrap in quotes if the value contains a comma
+                        const escaped = String(value).replace(/"/g, '""');
+                        return `"${escaped}"`;
+                    });
+                    csvRows.push(values.join(','));
+                });
+                
+                // Add BOM for proper Japanese character display in Excel
+                return '\uFEFF' + csvRows.join('\n');
+            }
+        });
+    </script>
+</body>
+</html>
